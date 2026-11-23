@@ -13,6 +13,7 @@ from devflow.models import (
     WorkflowState,
 )
 from devflow.staging import StagingFileStore
+from devflow.test_integrity import audit_test_integrity
 from devflow.workspace import ManagedWorkspace
 
 
@@ -119,12 +120,46 @@ class RunPipeline:
         }
 
     def review(self, state: WorkflowState):
+        audit_findings = audit_test_integrity(state.patch, state.check_report)
+        if any(finding.severity == "error" for finding in audit_findings):
+            report = ReviewReport(
+                run_id=state.run_id,
+                patch_revision=state.patch_revision,
+                summary=(
+                    "Deterministic test integrity audit rejected the candidate patch; "
+                    "fix the underlying code instead of weakening, skipping, or bypassing tests."
+                ),
+                findings=audit_findings,
+                recommendation="reject",
+            )
+            self.database.save_artifact(state.run_id, "review_report", report.model_dump(mode="json"))
+            self.database.execution_error(
+                state.run_id,
+                "review_failed",
+                "Deterministic test integrity audit rejected the candidate; inspect the review report.",
+                finalize=False,
+            )
+            return {
+                "review_report": report.model_dump(mode="json"),
+                "status": RunStatus.FAILED,
+            }
+
         report = ReviewReport.model_validate(self.provider.review(
             state.plan.model_copy(deep=True), state.patch.model_copy(deep=True),
             state.check_report.model_copy(deep=True),
         ).model_dump())
         if (report.run_id, report.patch_revision) != (state.run_id, state.patch_revision):
             raise ValueError("Reviewer returned a report for a different run or revision")
+        if audit_findings:
+            report = ReviewReport.model_validate(
+                {
+                    **report.model_dump(),
+                    "findings": [
+                        *(finding.model_dump() for finding in audit_findings),
+                        *(finding.model_dump() for finding in report.findings),
+                    ],
+                }
+            )
         self.database.save_artifact(state.run_id, "review_report", report.model_dump(mode="json"))
         passed = report.recommendation == "approve" and not any(
             finding.severity == "error" for finding in report.findings
