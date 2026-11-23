@@ -39,17 +39,21 @@ Choose three or four bullets that fit the role and the space available:
 
 Python, FastAPI, LangGraph, SQLite, Next.js, React, Docker, Playwright
 
-Engineered a reproducible local workflow that turns a task into a deterministic candidate
-patch, runs isolated checks and review, pauses for a persisted human decision, and publishes
-an approved workspace revision. Focused on restart recovery, idempotency, event replay, and
-explicit trust boundaries rather than claiming production AI autonomy.
+Engineered a reproducible local workflow that turns a task into a candidate patch via a
+Chat Completions-compatible provider (or explicit deterministic demo), runs isolated checks
+and review, pauses for a persisted human decision, and publishes an approved workspace
+revision. Focused on restart recovery, idempotency, event replay, and explicit trust
+boundaries rather than claiming unattended AI autonomy.
 
 ## Interview walkthrough
 
-1. Start with scope: one trusted local user, one API worker, SQLite, and a deterministic
-   mock provider. The project demonstrates workflow infrastructure, not model quality.
+1. Start with scope: one trusted local user, one API worker, SQLite, a configured Chat
+   Completions-compatible provider (with workbench-enforced source-sharing confirmation and
+   separate credential storage), and an explicit opt-in deterministic mock demo with no
+   silent fallback.
 2. Trace one run through plan, code, candidate materialization, lint/test, review, approval,
-   and publication. Show that the candidate and published workspace are distinct.
+   and publication. Show that the candidate and published workspace are distinct, and that
+   original repositories stay mounted read-only.
 3. Disconnect and reload the workbench. Explain how persisted event sequence numbers and
    REST reconciliation prevent stale snapshots and missed timeline entries.
 4. Approve a run, then point to the decision idempotency key, renewable resume lease,
@@ -57,19 +61,22 @@ explicit trust boundaries rather than claiming production AI autonomy.
 5. Explain the runner boundary: fixed actions, constrained containers, and a Compose-only
    local dispatcher that holds Docker access. State clearly that this is defense in depth,
    not a proof against kernel or container escape.
-6. Close with tradeoffs: no real LLM provider, revise loop, authentication, multi-user
-   isolation, background queue, multi-worker writes, or high availability yet.
+6. Close with tradeoffs: no automated revise loop, authentication, multi-user isolation,
+   background queue, multi-worker writes, or high availability yet; Windows NTFS bind mounts
+   with synthetic executable bits remain unsupported for real-project imports.
 
 ## Evidence and wording guardrails
 
-Repository evidence lives in `README.md` under **Evidence map**. Before quoting test or CI
-results, use results from the exact commit being presented. A checked-in GitHub Actions
-workflow is not evidence of a successful hosted run.
+Repository evidence lives in `README.md` under **Development and evidence** and in
+`docs/GITHUB_RELEASE.md`. Before quoting test, CI, or live-provider results, use results
+from the exact commit and scope being presented. A checked-in GitHub Actions workflow is not
+evidence of a successful hosted run.
 
-Do not describe this project as a multi-agent system, a real-LLM coding agent, a complete
-security sandbox, a production-ready review platform, or a high-availability service.
-Prefer: durable approval workflow, deterministic provider, constrained container execution,
-persisted SSE replay, versioned workspace, and recoverable publication.
+Do not describe this project as a multi-agent system, an unattended autonomous coding agent,
+a complete security sandbox, a production-ready review platform, or a high-availability
+service. Prefer: durable human-in-the-loop approval workflow, explicit provider/demo
+separation, constrained container execution, persisted SSE replay, versioned workspace, and
+recoverable atomic publication.
 
 ## GitHub repository description and topics
 

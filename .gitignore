@@ -1,7 +1,10 @@
 .venv/
 .uv-cache/
+.tmp-uv-cache/
 __pycache__/
 .pytest_cache/
+.pytest-local/
+.review-tmp/
 .ruff_cache/
 *.py[cod]
 *.sqlite*
