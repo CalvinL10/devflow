@@ -66,7 +66,7 @@ def test_native_apply_crlf_empty_files_and_modes(tmp_path):
         "empty-delete": "",
         "delete": "last line",
         "to-empty": "content\n",
-        "sp ace/文.txt": "old",
+        "sp ace/café-€.txt": "old",
     }
     changes = patch(
         ("script.sh", originals["script.sh"], "echo new\r\n"),
@@ -74,7 +74,7 @@ def test_native_apply_crlf_empty_files_and_modes(tmp_path):
         ("empty-create", None, ""),
         ("delete", "last line", None),
         ("to-empty", "content\n", ""),
-        ("sp ace/文.txt", "old", "new without newline"),
+        ("sp ace/café-€.txt", "old", "new without newline"),
     )
     data = apply_and_check(tmp_path, originals, changes, {"script.sh": "100755"})
     assert b"100755" in data

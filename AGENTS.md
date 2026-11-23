@@ -1,44 +1,48 @@
 # AGENTS.md
 
-## 1. 架构与边界不变量（Think Before Coding）
+## 1. Architecture & Boundary Invariants
 
-- 先定位改动属于导入、执行、审批发布还是事件重放，并写明可观察的失败场景。
-- 默认部署为本地单用户、单协调器、单 SQLite 数据库；说明改动对重试与进程重启的影响。
-- 导入必须对应干净 Git HEAD，保留逐文件内容、执行位与跨平台便携路径校验（文件及父目录大小写别名一律拒绝）。
-- 原仓库只读挂载；审批只推进托管修订，用户自行检查并手动应用导出的补丁。
-- 真实模式使用已配置的 Chat Completions provider（工作台 UI 导入前须用户显式确认源码共享，后端 API 本身不校验 consent 字段）；Demo 必须显式选择，绝不静默降级。
+- Identify whether a change touches import, candidate execution, approval/publication, or event replay, and state observable failure modes.
+- Default deployment targets a single local trusted user, single coordinator process, and single SQLite database; explain retry and process-restart impact.
+- Real imports require a clean Git HEAD and preserve exact file contents, executable bits, and portable POSIX path checks (reject file/directory case aliases).
+- Mount source repositories read-only; approval advances managed revisions only, and users inspect and apply exported patches manually.
+- Real mode uses a configured Chat Completions provider (the UI enforces source-sharing consent prior to import; backend APIs do not validate consent fields). Demo mode requires explicit opt-in with zero silent fallback.
 
-## 2. 保持简单与契约红线（Simplicity First）
+## 2. Simplicity & Contract Guardrails
 
-- 沿用 LangGraph/SQLite checkpoint（`LANGGRAPH_STRICT_MSGPACK=true`）、现有状态机与 `StagingFileStore`。
-- 保留 WAL 与 `BEGIN IMMEDIATE`；用 `decision_id`、`owner_id` 和租约有效期领取、续租及恢复审批。
-- 保留两阶段原子发布：先写同级临时树并校验落盘树等于 `staged`，再由持有效租约的发布事务执行 `os.replace` 后提交。
-- 发布目标为新修订目录，校验 base/patch revision，让 publication、workspace head 与事件同事务提交；重启按 `decision_id` 复用或校验内容后补记。
-- 新增或修改 hash 逻辑、冻结契约/Schema（`ConfigDict(extra="forbid")`）、基线或质量门槛，须先获用户明确许可并说明具体故障。
+- Keep LangGraph/SQLite checkpointing (`LANGGRAPH_STRICT_MSGPACK=true`), the existing state machine, and `StagingFileStore`.
+- Preserve SQLite WAL + `BEGIN IMMEDIATE`; use `decision_id`, `owner_id`, and renewable leases to claim, renew, and recover approvals.
+- Preserve two-phase atomic publication: stage to a sibling temp tree, verify disk contents match `staged`, then `os.replace` under a valid lease.
+- Target a new revision directory, validate base/patch revisions, and commit publication, workspace head, and events atomically; recover by `decision_id`.
+- Never alter hashing rules, frozen Pydantic schemas (`ConfigDict(extra="forbid")`), baselines, or quality gates without explicit approval and failure justification.
 
-## 3. 安全与防作弊红线（Surgical Changes）
+## 3. Security & Anti-Cheating Boundaries
 
-- 候选执行只用固定 lint/test 入口，保持根文件系统与输入只读、无网络、非 root，保留 capability/资源/超时/输出上限。
-- Docker socket 仅交可信 dispatcher；依赖走隔离 wheel 下载与离线安装，凭据卷严禁进入 dispatcher 与候选容器。
-- 仅当当前 `run_id`/`patch_revision` 的 lint 与 pytest 成功，且评审 `approve` 并无 `error` finding 时才进入 HITL。
-- **测试防作弊红线**：严禁通过改松或删除已有测试断言换取绿灯；评审必须核对测试、fixture 与测试配置 diff，修复根因而非绕过检查。
-- SSE 用每个 run 的 `seq` 和 `Last-Event-ID` 重放，REST 快照是权威状态；过期游标走 `410`/`stream.reset` 重置，超前游标返 `409`，损坏记录显式报错。
+- Run candidates only through fixed `lint`/`test` entrypoints with read-only rootfs/inputs, no network, non-root user, dropped capabilities, and resource/time/output limits.
+- Keep the Docker socket inside the trusted dispatcher; download dependencies in a separate networked container, install offline in a no-network container, and never expose credential volumes to the dispatcher or candidate containers.
+- Require passing `lint` + `pytest` for the current `run_id`/`patch_revision` AND an `approve` review with zero `error` findings before entering HITL.
+- **3-Layer Test Integrity Gate**:
+  1. **Immutable Referee Surface** (`test_integrity.py`): reject tampering with pytest/ruff configs (`pytest.ini`, `ruff.toml`, `pyproject.toml`), inline `# noqa`, `conftest` hooks, `os._exit`/`pytest.exit`, or structural/assertion weakening.
+  2. **Protected Test Surface Policy**: `audit_and_warn` (default) flags test/fixture/helper edits for mandatory human L3 review; `strict_locked` (`DEVFLOW_TEST_INTEGRITY_POLICY=strict_locked`) freezes existing tests/fixtures.
+  3. **Runner Execution Ledger & DB Defense-in-Depth**: `candidate_runner.py` enforces a post-`pytest.main()` nonce-verified ledger (`collected == accounted`, `passed > 0`, cross-checked against baseline skips), and `database.require_approval_evidence` re-audits before approval/publication.
+- **No Test Weakening**: Never loosen or delete assertions to force green checks; inspect test/fixture/config diffs and fix root causes.
+- Replay SSE per run via `seq` and `Last-Event-ID` with authoritative REST snapshots (`410`/`stream.reset` on expired cursors, `409` on ahead cursors, explicit errors on corrupt records).
 
-## 4. 工作区卫生红线（Historical Traps）
+## 4. Workspace Hygiene Rules
 
-- 禁止在仓根堆积 `.pytest-local/`、`.review-tmp/`、`.tmp-uv-cache/` 或持久化 `var/`；Windows 跑 pytest 一律加 `-p no:cacheprovider` 并将 `--basetemp`/`TMP` 放仓外，禁止在受限沙盒账户内跑 pytest 以免 ACL 锁死目录。
-- 临时 Compose 验收必须使用显式项目名 `-p <name>`，结束后一律执行 `docker compose -p <name> down --volumes --remove-orphans`，禁止残留孤儿容器、卷与网络。
-- `client/AGENTS.md` 与 `client/CLAUDE.md` 由 `next dev` 自动维护，勿删。
+- Never leave `.pytest-local/`, `.review-tmp/`, `.tmp-uv-cache/`, or persistent `var/` in the repo root; on Windows run pytest with `-p no:cacheprovider` and place `--basetemp`/`TMP` outside the repo, avoiding restricted sandbox ACL locks.
+- Temporary Compose runs must pass `-p <name>` and clean up via `docker compose -p <name> down --volumes --remove-orphans`.
+- Keep `client/AGENTS.md` and `client/CLAUDE.md` intact (managed by `next dev`).
 
-## 5. 一键验收命令（对齐 `.github/workflows/ci.yml`）
+## 5. Verification Commands (Aligned with `.github/workflows/ci.yml`)
 
-- 后端（从 `backend/` 运行，CI 使用 Python 3.11）：
+- **Backend** (from `backend/`, CI uses Python 3.11):
 ```bash
 uv sync --locked --python 3.11
 uv run --locked ruff check --no-cache src tests
 uv run --locked pytest -q -p no:cacheprovider tests
 ```
-- 前端（从 `client/` 运行，CI 使用 Node.js 22；E2E 需已就绪后端环境与 Playwright Chromium）：
+- **Frontend** (from `client/`, CI uses Node.js 22; `test:e2e` requires backend + Playwright Chromium):
 ```bash
 npm ci
 npm run lint
@@ -46,4 +50,4 @@ npm test
 npm run build
 npm run test:e2e
 ```
-- 验收须记录实际执行的命令与结果，并分开汇报 runner 替身、真实 Docker（`DEVFLOW_TEST_DOCKER=1`）与真实 provider 验证，明确标出跳过项。
+- Always record exact executed commands and results, reporting test doubles, real Docker (`DEVFLOW_TEST_DOCKER=1`), and live-provider runs separately with any skipped checks noted.

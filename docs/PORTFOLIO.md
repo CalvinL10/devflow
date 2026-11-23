@@ -29,6 +29,10 @@ Choose three or four bullets that fit the role and the space available:
   inputs and root filesystem, no network, dropped capabilities, non-root execution, and
   CPU, memory, PID, time, and output limits; kept Docker-socket access in a separate local
   dispatcher rather than the API container.
+- Built a deterministic 3-layer test-integrity gate enforcing an immutable referee surface
+  (pytest/ruff configs, `# noqa`, hooks, `os._exit`, assertion weakening), configurable
+  protected test-surface policies (`audit_and_warn` vs `strict_locked`), a post-`pytest.main()`
+  nonce-verified execution ledger, and SQLite approval-evidence re-verification.
 - Delivered a Next.js workbench with persisted event timeline, approval controls, and a
   Monaco diff viewer with worker and raw-text fallbacks; covered client behavior with Node
   unit tests and Playwright acceptance tests.
@@ -58,9 +62,14 @@ boundaries rather than claiming unattended AI autonomy.
    REST reconciliation prevent stale snapshots and missed timeline entries.
 4. Approve a run, then point to the decision idempotency key, renewable resume lease,
    checkpoint, publication record, and atomic rename used for recovery.
-5. Explain the runner boundary: fixed actions, constrained containers, and a Compose-only
-   local dispatcher that holds Docker access. State clearly that this is defense in depth,
-   not a proof against kernel or container escape.
+5. Explain the runner and verification boundaries: fixed actions, constrained containers, and a
+   Compose-only local dispatcher holding Docker access, paired with the 3-layer test-integrity
+   gate (`test_integrity.py`, `candidate_runner.py` execution ledger, and DB approval guard).
+   State clearly that container isolation is defense in depth, and explicitly acknowledge the
+   gate's three fundamental residual boundaries: overfitting to visible tests (requires hidden
+   tests or human diff review), semantic intent on allowed test edits under `audit_and_warn`
+   (escalated as warnings to HITL, while `strict_locked` freezes existing tests/fixtures), and in-process Python
+   address-space sharing during pytest execution.
 6. Close with tradeoffs: no automated revise loop, authentication, multi-user isolation,
    background queue, multi-worker writes, or high availability yet; Windows NTFS bind mounts
    with synthetic executable bits remain unsupported for real-project imports.

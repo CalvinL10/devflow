@@ -1,7 +1,5 @@
 # DevFlow
 
-[English](README.md) | [简体中文](README.zh-CN.md)
-
 DevFlow is a local-first, human-in-the-loop code-change workflow: import a clean Git
 snapshot, ask a Chat Completions-compatible provider for a change, inspect isolated
 Python checks and review, then approve and export a patch. **Your original checkout

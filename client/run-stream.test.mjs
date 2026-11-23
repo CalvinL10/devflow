@@ -34,7 +34,7 @@ test("REST begun before SSE cannot overwrite newer observed event", () => {
 
 test("UTF-8, multiline data, CRLF and heartbeats across single-byte chunks", async () => {
   const bytes = new TextEncoder().encode(
-    ': heartbeat\r\n\r\nretry: 1000\r\n\r\nid: 1\r\nevent: run.event\r\ndata: {"text":\r\ndata: "中文"}\r\n\r\ndata: unfinished',
+    ': heartbeat\r\n\r\nretry: 1000\r\n\r\nid: 1\r\nevent: run.event\r\ndata: {"text":\r\ndata: "café €"}\r\n\r\ndata: unfinished',
   );
   let canceled = false;
   const body = new ReadableStream({
@@ -46,7 +46,7 @@ test("UTF-8, multiline data, CRLF and heartbeats across single-byte chunks", asy
   });
   const frames = [];
   for await (const value of readSSE(body)) frames.push(value);
-  assert.deepEqual(frames, [{ id: "1", event: "run.event", data: '{"text":\n"中文"}' }]);
+  assert.deepEqual(frames, [{ id: "1", event: "run.event", data: '{"text":\n"café €"}' }]);
   assert.equal(body.locked, false);
   assert.equal(canceled, false); // naturally closed, no outstanding source
 });

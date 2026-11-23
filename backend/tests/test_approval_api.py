@@ -114,7 +114,7 @@ def test_stale_revision_is_409_and_does_not_record_a_decision(tmp_path, kind):
             assert connection.execute("SELECT COUNT(*) FROM decisions").fetchone()[0] == 0
 
 
-@pytest.mark.parametrize("decision_id", ["team/choice", "team\\choice", "../choice", "NUL", "x" * 128, "团队/选择"])
+@pytest.mark.parametrize("decision_id", ["team/choice", "team\\choice", "../choice", "NUL", "x" * 128, "équipe/€hoix"])
 def test_decision_id_remains_an_opaque_key_not_a_path(tmp_path, decision_id):
     with TestClient(app_for(tmp_path), raise_server_exceptions=False) as client:
         run_id = client.post("/api/runs", json={"task": "example"}).json()["run_id"]
@@ -168,7 +168,7 @@ def test_running_cancel_is_explicit_conflict_before_and_after_code(tmp_path, sta
 
 
 @pytest.mark.parametrize("kind", ["approve", "reject", "cancel"])
-@pytest.mark.parametrize("feedback", ["请补充边界测试 <script>alert(1)</script>", None])
+@pytest.mark.parametrize("feedback", ["Please add edge-case tests — café € <script>alert(1)</script>", None])
 def test_completed_decision_feedback_survives_api_restart(tmp_path, kind, feedback):
     expected = {
         "decision_id": "recorded-feedback", "kind": kind,
