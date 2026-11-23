@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from types import MappingProxyType
 
 from devflow.database import Database
@@ -13,14 +14,31 @@ from devflow.models import (
     WorkflowState,
 )
 from devflow.staging import StagingFileStore
-from devflow.test_integrity import audit_test_integrity
+from devflow.test_integrity import (
+    TestIntegrityPolicy,
+    audit_test_integrity,
+    resolve_test_integrity_policy,
+)
 from devflow.workspace import ManagedWorkspace
 
 
 class RunPipeline:
-    def __init__(self, database: Database, workspace: ManagedWorkspace, provider, runner):
+    def __init__(
+        self,
+        database: Database,
+        workspace: ManagedWorkspace,
+        provider,
+        runner,
+        *,
+        test_integrity_policy: TestIntegrityPolicy | None = None,
+    ):
         self.database, self.workspace = database, workspace
         self.provider, self.runner = provider, runner
+        self.test_integrity_policy = resolve_test_integrity_policy(
+            test_integrity_policy
+            if test_integrity_policy is not None
+            else os.environ.get("DEVFLOW_TEST_INTEGRITY_POLICY")
+        )
 
     def node(self, name: str):
         def execute(state: WorkflowState):
@@ -120,7 +138,13 @@ class RunPipeline:
         }
 
     def review(self, state: WorkflowState):
-        audit_findings = audit_test_integrity(state.patch, state.check_report)
+        base_files = self.workspace.read_revision(state.base_workspace_revision)
+        audit_findings = audit_test_integrity(
+            state.patch,
+            state.check_report,
+            base_files=base_files,
+            policy=self.test_integrity_policy,
+        )
         if any(finding.severity == "error" for finding in audit_findings):
             report = ReviewReport(
                 run_id=state.run_id,

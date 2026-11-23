@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
@@ -17,6 +18,7 @@ from devflow.errors import (
 )
 from devflow.migrations import migrate
 from devflow.models import CheckReport, DecisionKind, FilePatchSet, ReviewReport, RunStatus
+from devflow.test_integrity import audit_test_integrity, resolve_test_integrity_policy
 
 ACTIVE_STATUSES = {
     RunStatus.CREATED,
@@ -377,6 +379,12 @@ class Database:
                 or any(finding.severity == "error" for finding in review.findings)
             ):
                 raise ValueError("checks or review do not approve the current patch")
+            policy = resolve_test_integrity_policy(os.environ.get("DEVFLOW_TEST_INTEGRITY_POLICY"))
+            if any(
+                finding.severity == "error"
+                for finding in audit_test_integrity(patch, checks, policy=policy)
+            ):
+                raise ValueError("patch failed deterministic test integrity audit")
         except (KeyError, TypeError, ValueError) as error:
             raise InvalidRunTransition("current patch lacks successful checks and review") from error
 

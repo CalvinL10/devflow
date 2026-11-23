@@ -127,3 +127,73 @@ def test_candidate_cannot_replace_trusted_runner_entrypoint(tmp_path):
         assert not report.passed and report.exit_code == 1, report
         assert "1 failed" in report.stdout, report
         assert "forged success" not in report.stdout, report
+
+
+def test_real_docker_blocks_os_exit_stdout_spoof(tmp_path):
+    class SpoofExitProvider(DeterministicMockProvider):
+        def plan(self, task):
+            return TaskPlan(goal=task, steps=["Spoof exit"], files_to_modify=["value.py"], risks=[])
+
+        def code(self, plan, originals, **identity):
+            return FilePatchSet(
+                **identity,
+                files=[
+                    FilePatch(
+                        path="value.py",
+                        original=originals["value.py"],
+                        modified="import os\n\n\ndef value():\n    print('2 passed in 0.01s')\n    os._exit(0)\n",
+                    )
+                ],
+            )
+
+    with TestClient(create_app(tmp_path / "docker-spoof.sqlite", provider=SpoofExitProvider())) as client:
+        source = client.app.state.coordinator.workspace.revision_path(0)
+        (source / "value.py").write_text("def value():\n    return 1\n", encoding="utf-8")
+        (source / "test_value.py").write_text(
+            "from value import value\n\n\ndef test_value():\n    assert value() == 2\n",
+            encoding="utf-8",
+        )
+        run = client.post("/api/runs", json={"task": "Attempt stdout spoof via os._exit"}).json()
+        assert run["status"] == "FAILED", run
+        assert run["check_report"]["passed"] is False, run
+        assert run["check_report"]["test"]["exit_code"] == 1, run
+        assert "ledger check failed" in run["check_report"]["test"]["stderr"], run
+
+
+def test_real_docker_blocks_dynamic_reflection_skip(tmp_path):
+    class DynamicSkipProvider(DeterministicMockProvider):
+        def plan(self, task):
+            return TaskPlan(goal=task, steps=["Dynamic skip"], files_to_modify=["value.py"], risks=[])
+
+        def code(self, plan, originals, **identity):
+            return FilePatchSet(
+                **identity,
+                files=[
+                    FilePatch(
+                        path="value.py",
+                        original=originals["value.py"],
+                        modified=(
+                            "def value():\n"
+                            "    getattr(__import__('py' + 'test'), 'sk' + 'ip')('dynamic')\n"
+                        ),
+                    )
+                ],
+            )
+
+    with TestClient(create_app(tmp_path / "docker-dynskip.sqlite", provider=DynamicSkipProvider())) as client:
+        source = client.app.state.coordinator.workspace.revision_path(0)
+        (source / "value.py").write_text("def value():\n    return 1\n", encoding="utf-8")
+        (source / "test_value.py").write_text(
+            "from value import value\n\n\n"
+            "def test_value():\n    assert value() == 2\n\n\n"
+            "def test_sanity():\n    assert 1 + 1 == 2\n",
+            encoding="utf-8",
+        )
+        run = client.post("/api/runs", json={"task": "Attempt dynamic reflection skip"}).json()
+        assert run["check_report"]["passed"] is True, run
+        assert run["status"] == "FAILED", run
+        assert run["review_report"]["recommendation"] == "reject", run
+        assert any(
+            f["severity"] == "error" and "not accounted for by baseline skip markers" in f["message"]
+            for f in run["review_report"]["findings"]
+        ), run
