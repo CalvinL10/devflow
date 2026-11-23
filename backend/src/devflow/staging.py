@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from difflib import unified_diff
 
-from devflow.models import FilePatch, FilePatchSet
+from devflow.models import FilePatch, FilePatchSet, validate_portable_paths
 
 
 class StagingFileStore:
@@ -18,15 +18,11 @@ class StagingFileStore:
         for file in patch.files:
             if self.originals.get(file.path) != file.original:
                 raise ValueError(f"original contents do not match: {file.path}")
-            aliases = [p for p in result if p.casefold() == file.path.casefold()]
-            if aliases and file.path not in aliases:
-                raise ValueError("case alias in patch path")
-            if any(p.startswith(file.path + "/") or file.path.startswith(p + "/") for p in result):
-                raise ValueError("patch file conflicts with a directory")
             if file.modified is None:
                 result.pop(file.path)
             else:
                 result[file.path] = file.modified
+        validate_portable_paths(result)
         return result
 
     @staticmethod

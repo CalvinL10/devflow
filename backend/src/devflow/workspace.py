@@ -8,10 +8,23 @@ from pathlib import Path
 
 from devflow.database import Database
 from devflow.errors import RevisionConflict
-from devflow.models import MAX_FILE_BYTES, FilePatchSet, validate_file_path
+from devflow.models import MAX_FILE_BYTES, FilePatchSet, validate_file_path, validate_portable_paths
 from devflow.staging import StagingFileStore
 
 RUN_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+
+
+def _expected_directories(files: dict[str, str]) -> set[str]:
+    dirs: set[str] = set()
+    for path in files:
+        parts = path.split("/")
+        for depth in range(1, len(parts)):
+            dirs.add("/".join(parts[:depth]))
+    return dirs
+
+
+def _list_directories(root: Path) -> set[str]:
+    return {path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_dir()}
 
 
 class CandidateBoundaryError(ValueError):
@@ -73,11 +86,18 @@ class ManagedWorkspace:
         self._assert_managed_path(root, strict=True)
         self._reject_links(root)
         files = {}
+        seen_dirs: dict[str, str] = {}
         total = 0
         for path in root.rglob("*"):
             self._assert_managed_path(path, strict=True)
-            validate_file_path(path.relative_to(root).as_posix())
+            rel = path.relative_to(root).as_posix()
+            validate_file_path(rel)
             if path.is_dir():
+                folded = rel.casefold()
+                existing = seen_dirs.get(folded)
+                if existing is not None and existing != rel:
+                    raise CandidateBoundaryError("case-aliased directory paths are unsupported")
+                seen_dirs[folded] = rel
                 continue
             if not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
                 raise CandidateBoundaryError("candidate supports bounded regular text files only")
@@ -89,7 +109,24 @@ class ManagedWorkspace:
             text = data.decode("utf-8")
             if "\x00" in text:
                 raise CandidateBoundaryError("binary files are not supported in this slice")
-            files[path.relative_to(root).as_posix()] = text
+            files[rel] = text
+        try:
+            validate_portable_paths(files)
+        except ValueError as error:
+            raise CandidateBoundaryError(str(error)) from error
+        folded_files = {name.casefold() for name in files}
+        file_dirs: dict[str, str] = {}
+        for name in files:
+            parts = name.split("/")
+            for depth in range(1, len(parts)):
+                prefix = "/".join(parts[:depth])
+                file_dirs[prefix.casefold()] = prefix
+        for folded_dir, raw_dir in seen_dirs.items():
+            if folded_dir in folded_files:
+                raise CandidateBoundaryError("file/directory path aliases are unsupported")
+            existing_dir = file_dirs.get(folded_dir)
+            if existing_dir is not None and existing_dir != raw_dir:
+                raise CandidateBoundaryError("case-aliased directory paths are unsupported")
         return files
 
     def materialize_candidate(
@@ -125,18 +162,32 @@ class ManagedWorkspace:
             self._copy_tree_without_links(source, temporary)
             self._assert_managed_path(temporary, strict=True)
             self._reject_links(temporary)
+            expected = self._read_text_tree(temporary)
             if patch is not None:
-                staged = StagingFileStore(self._read_text_tree(temporary)).stage(patch)
-                for file in patch.files:
+                expected = StagingFileStore(expected).stage(patch)
+                for file in sorted(patch.files, key=lambda item: item.modified is not None):
                     path = temporary / file.path
                     self._assert_managed_path(path, strict=False)
                     if file.modified is None:
                         path.unlink()
+                        parent = path.parent
+                        while parent != temporary:
+                            try:
+                                parent.rmdir()
+                            except OSError:
+                                break
+                            parent = parent.parent
                     else:
                         path.parent.mkdir(parents=True, exist_ok=True)
                         self._assert_managed_path(path, strict=False)
-                        path.write_bytes(staged[file.path].encode("utf-8"))
-            self._read_text_tree(temporary)
+                        path.write_bytes(expected[file.path].encode("utf-8"))
+            if self._read_text_tree(temporary) != expected or (
+                patch is not None
+                and _list_directories(temporary) != _expected_directories(expected)
+            ):
+                raise CandidateBoundaryError(
+                    "materialized candidate tree disagrees with staged contents"
+                )
             temporary.chmod(0o700)
             os.replace(temporary, target)
             materialized = True
@@ -181,7 +232,13 @@ class ManagedWorkspace:
         try:
             temporary.mkdir(mode=0o700)
             self._write_tree(temporary, staged)
-            self._read_text_tree(temporary)
+            if (
+                self._read_text_tree(temporary) != staged
+                or _list_directories(temporary) != _expected_directories(staged)
+            ):
+                raise CandidateBoundaryError(
+                    "published workspace tree disagrees with staged contents"
+                )
             self.database.require_decision_resume_claim(decision_id=decision_id, owner_id=owner_id)
 
             def publish() -> None:

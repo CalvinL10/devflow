@@ -509,6 +509,12 @@ def test_paths_cannot_alias_existing_workspace_files(client, transport):
     assert len(transport[1]) == 1
 
 
+def test_plan_rejects_case_aliased_directory_against_originals(client, transport):
+    transport[0].append(Response(envelope({**PLAN, "files_to_modify": ["SRC/other.py"]})))
+    with pytest.raises(ProviderResponseError):
+        client.plan("task", originals={"src/main.py": "old"})
+
+
 def test_invalid_run_identity_is_not_sent(client, transport):
     with pytest.raises(ProviderInputError):
         client.code(TaskPlan(**PLAN), {}, **{**IDENTITY, "run_id": " "})

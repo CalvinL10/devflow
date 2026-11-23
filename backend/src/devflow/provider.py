@@ -33,6 +33,7 @@ from devflow.models import (
     ReviewReport,
     TaskPlan,
     validate_file_path,
+    validate_portable_paths,
 )
 
 MAX_REQUEST_BYTES = 4 * 1024 * 1024
@@ -355,16 +356,7 @@ class ProviderSettingsStore:
 
 
 def _paths(paths) -> None:
-    seen = set()
-    for path in paths:
-        validate_file_path(path)
-        folded = path.casefold()
-        if folded in seen:
-            raise ValueError("duplicate path")
-        seen.add(folded)
-    if any("/".join(path.split("/")[:i]) in seen
-           for path in seen for i in range(1, len(path.split("/")))):
-        raise ValueError("conflicting paths")
+    validate_portable_paths(paths)
 
 
 def _originals(originals: Mapping[str, str] | None) -> dict[str, str]:

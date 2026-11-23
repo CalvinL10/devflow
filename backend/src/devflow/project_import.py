@@ -29,7 +29,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from devflow.models import MAX_FILE_BYTES, validate_file_path
+from devflow.models import MAX_FILE_BYTES, validate_file_path, validate_portable_paths
 
 MAX_TREE_BYTES = 16 * 1024 * 1024
 MAX_FILES = 1000
@@ -394,19 +394,10 @@ def _untracked_files(repo: Path, isolated: Path, tracked: set[str]) -> list[str]
 def _validate_paths(paths) -> None:
     if len(paths) > MAX_FILES:
         raise ValueError("tree exceeds 1000 files")
-    folded = set()
     for path in paths:
         if not isinstance(path, str):
             raise TypeError("file paths must be strings")
-        validate_file_path(path)
-        key = path.casefold()
-        if key in folded:
-            raise ValueError("case-aliased file paths are unsupported")
-        folded.add(key)
-    for path in folded:
-        parts = path.split("/")
-        if any("/".join(parts[:i]) in folded for i in range(1, len(parts))):
-            raise ValueError("file/directory path aliases are unsupported")
+    validate_portable_paths(paths)
 
 
 def _validate_texts(files: dict[str, str]) -> None:

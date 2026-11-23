@@ -24,7 +24,15 @@ def test_binary_and_oversized_patch_rejected(content):
         FilePatch(path="file.txt", original=None, modified=content)
 
 
-@pytest.mark.parametrize("paths", [["a", "a"], ["a", "A"], ["a", "a/b"], [str(i) for i in range(101)]])
+@pytest.mark.parametrize("paths", [
+    ["a", "a"],
+    ["a", "A"],
+    ["a", "a/b"],
+    ["pkg/a.py", "Pkg/b.py"],
+    ["a/b/c.py", "a/B/d.py"],
+    ["a", "A/b"],
+    [str(i) for i in range(101)],
+])
 def test_duplicate_conflicting_or_excessive_patch_files_rejected(paths):
     with pytest.raises(ValidationError):
         FilePatchSet(run_id="r", patch_revision=1, base_workspace_revision=0,
@@ -84,3 +92,30 @@ def test_wrong_original_is_rejected_without_mutating_input():
     with pytest.raises(ValueError, match="original"):
         StagingFileStore(source).stage(patch)
     assert source == {"file": "current"}
+
+
+def test_staging_rejects_parent_directory_case_aliases_and_allows_same_case_sibling():
+    originals = {"tests/test_a.py": "def test_a():\n    assert True\n"}
+    contents = "def test_b():\n    assert True\n"
+    staging = StagingFileStore(originals)
+    directory_alias = FilePatchSet(
+        run_id="r", patch_revision=1, base_workspace_revision=0,
+        files=[FilePatch(path="Tests/test_b.py", original=None, modified=contents)],
+    )
+    with pytest.raises(ValueError, match="case-aliased directory"):
+        staging.stage(directory_alias)
+
+    file_alias = FilePatchSet(
+        run_id="r", patch_revision=1, base_workspace_revision=0,
+        files=[FilePatch(path="A/b.py", original=None, modified=contents)],
+    )
+    with pytest.raises(ValueError, match="file/directory"):
+        StagingFileStore({"a": "x\n"}).stage(file_alias)
+
+    sibling = FilePatchSet(
+        run_id="r", patch_revision=1, base_workspace_revision=0,
+        files=[FilePatch(path="tests/test_b.py", original=None, modified=contents)],
+    )
+    result = staging.stage(sibling)
+    assert "tests/test_a.py" in result
+    assert "tests/test_b.py" in result

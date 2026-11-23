@@ -5,7 +5,7 @@ import subprocess
 import pytest
 
 from devflow.models import MAX_FILE_BYTES
-from devflow.project_import import ProjectImporter, _git_env
+from devflow.project_import import ProjectImporter, _git_env, _validate_paths
 
 
 def git(repo, *args, data=None):
@@ -140,6 +140,11 @@ def test_unsafe_commit_entries(repository, tmp_path, mode, path):
     head = git(repository, "commit-tree", tree.decode(), "-m", "unsafe").strip()
     git(repository, "update-ref", "HEAD", head.decode())
     assert importer(repository, tmp_path).preview()["errors"]
+
+
+def test_validate_paths_rejects_case_aliased_directories():
+    with pytest.raises(ValueError, match="case-aliased directory"):
+        _validate_paths(["pkg/a.py", "Pkg/b.py"])
 
 
 def test_stale_commit_and_storage_boundary(repository, tmp_path):

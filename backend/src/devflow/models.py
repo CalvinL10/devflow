@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from enum import StrEnum
 from typing import Literal
 
@@ -34,6 +35,29 @@ def validate_file_path(value: str) -> str:
     ):
         raise ValueError("file path must be a safe relative POSIX path")
     return value
+
+
+def validate_portable_paths(paths: Iterable[str]) -> None:
+    seen_files: dict[str, str] = {}
+    seen_dirs: dict[str, str] = {}
+    for path in paths:
+        validate_file_path(path)
+        folded_path = path.casefold()
+        if folded_path in seen_files:
+            raise ValueError("duplicate or case-aliased file paths are unsupported")
+        if folded_path in seen_dirs:
+            raise ValueError("file/directory path aliases are unsupported")
+        parts = path.split("/")
+        for depth in range(1, len(parts)):
+            prefix = "/".join(parts[:depth])
+            folded_prefix = prefix.casefold()
+            if folded_prefix in seen_files:
+                raise ValueError("file/directory path aliases are unsupported")
+            existing = seen_dirs.get(folded_prefix)
+            if existing is not None and existing != prefix:
+                raise ValueError("case-aliased directory paths are unsupported")
+            seen_dirs[folded_prefix] = prefix
+        seen_files[folded_path] = path
 
 
 class TaskPlan(BaseModel):
@@ -76,11 +100,7 @@ class FilePatchSet(BaseModel):
 
     @model_validator(mode="after")
     def unique_paths(self):
-        paths = [file.path.casefold() for file in self.files]
-        if len(set(paths)) != len(paths):
-            raise ValueError("duplicate patch paths")
-        if any(a.startswith(b + "/") for a in paths for b in paths if a != b):
-            raise ValueError("patch paths cannot contain another patch path")
+        validate_portable_paths(file.path for file in self.files)
         return self
 
 
