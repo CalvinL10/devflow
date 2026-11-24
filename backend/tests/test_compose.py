@@ -1,7 +1,10 @@
+import importlib.util
 from pathlib import Path
 
 import pytest
 import yaml
+
+from devflow.candidate_runner import action_command
 
 
 def test_frontend_ci_installs_its_own_backend_before_e2e() -> None:
@@ -52,3 +55,27 @@ def test_compose_dispatcher_owns_docker_socket_not_backend() -> None:
     assert any("docker.sock" in volume for volume in dispatcher["volumes"])
     assert dispatcher["network_mode"] == "none"
     assert dispatcher["read_only"] is True
+
+
+def test_backend_ci_runs_test_integrity_suite() -> None:
+    workflow_path = Path(__file__).parents[2] / ".github" / "workflows" / "ci.yml"
+    if not workflow_path.exists():
+        pytest.skip("CI workflow is not included in the backend runner image")
+    workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
+    pytest_runs = " ".join(
+        step.get("run", "")
+        for step in workflow["jobs"]["backend"]["steps"]
+        if "pytest" in step.get("run", "")
+    )
+    assert "tests/test_test_integrity.py" in pytest_runs
+
+
+def test_ci_compose_smoke_matches_candidate_runner_test_command() -> None:
+    smoke_path = Path(__file__).parents[2] / "scripts" / "ci-compose-smoke.py"
+    if not smoke_path.exists():
+        pytest.skip("ci-compose-smoke.py is not included in the backend runner image")
+    spec = importlib.util.spec_from_file_location("ci_compose_smoke", smoke_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module._expected_test_harness_script() == action_command("test", dependency_env=True)[4]

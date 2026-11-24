@@ -10,6 +10,7 @@ this host-side script cannot establish container mount modes from host stat.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -57,6 +58,65 @@ FIXTURE = {
 def require(condition: bool, message: str) -> None:
     if not condition:
         raise RuntimeError(message)
+
+
+def _eval_string_ast(node: ast.AST, constants: dict[str, str]) -> str:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name) and node.id in constants:
+        return constants[node.id]
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _eval_string_ast(node.left, constants) + _eval_string_ast(node.right, constants)
+    if isinstance(node, ast.JoinedStr):
+        parts: list[str] = []
+        for part in node.values:
+            if isinstance(part, ast.Constant) and isinstance(part.value, str):
+                parts.append(part.value)
+            elif isinstance(part, ast.FormattedValue):
+                if part.format_spec is not None:
+                    raise RuntimeError("unsupported format spec in _TEST_HARNESS_SCRIPT")
+                value = _eval_string_ast(part.value, constants)
+                if part.conversion in (-1, None, ord("s")):
+                    parts.append(str(value))
+                elif part.conversion == ord("r"):
+                    parts.append(repr(value))
+                elif part.conversion == ord("a"):
+                    parts.append(ascii(value))
+                else:
+                    raise RuntimeError(
+                        f"unsupported conversion {part.conversion!r} in harness"
+                    )
+            else:
+                raise TypeError(
+                    f"unsupported JoinedStr part {type(part).__name__} in harness"
+                )
+        return "".join(parts)
+    raise TypeError(f"unsupported AST node {type(node).__name__} in harness")
+
+
+def _expected_test_harness_script() -> str:
+    runner_path = (
+        Path(__file__).resolve().parents[1]
+        / "backend"
+        / "src"
+        / "devflow"
+        / "candidate_runner.py"
+    )
+    tree = ast.parse(runner_path.read_text(encoding="utf-8"), filename=str(runner_path))
+    constants: dict[str, str] = {}
+    for stmt in tree.body:
+        target: ast.AST | None = None
+        value: ast.AST | None = None
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+            target, value = stmt.targets[0], stmt.value
+        elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+            target, value = stmt.target, stmt.value
+        if isinstance(target, ast.Name) and value is not None:
+            if target.id == "_TEST_HARNESS_SCRIPT":
+                return _eval_string_ast(value, constants)
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                constants[target.id] = value.value
+    raise RuntimeError("could not locate _TEST_HARNESS_SCRIPT in candidate_runner.py")
 
 
 def git(root: Path, *arguments: str, data: bytes | None = None) -> bytes:
@@ -247,14 +307,7 @@ def check_commands(run: dict) -> None:
             "-I",
             "-B",
             "-c",
-            (
-                "import pathlib,sys;"
-                "import pytest;"
-                "root=pathlib.Path.cwd();"
-                "src=root/'src';"
-                "sys.path[:0]=[str(path) for path in (src,root) if path.is_dir()];"
-                "raise SystemExit(pytest.main(sys.argv[1:]))"
-            ),
+            _expected_test_harness_script(),
             "-q",
             "-p",
             "no:cacheprovider",
@@ -276,6 +329,10 @@ def check_commands(run: dict) -> None:
     require(
         re.search(r"\b2 passed\b", report["test"].get("stdout", "")) is not None,
         "pytest must actually execute both fixture and generated tests",
+    )
+    require(
+        "[devflow-test-ledger] " in report["test"].get("stdout", ""),
+        "pytest execution ledger trailer missing",
     )
     require(
         "All checks passed" in report["lint"].get("stdout", ""),

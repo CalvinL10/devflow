@@ -29,7 +29,7 @@ jobs:
           tests/test_database.py tests/test_workspace.py tests/test_staging.py
           tests/test_compose.py tests/test_launchers.py tests/test_docker_runner.py tests/test_provider.py
           tests/test_project_import.py tests/test_patch_export.py tests/test_dependencies.py
-          tests/test_runner_beta.py tests/test_provider_probe.py
+          tests/test_runner_beta.py tests/test_provider_probe.py tests/test_test_integrity.py
       - name: Backend integration tests
         run: >-
           uv run --locked pytest -q -p no:cacheprovider
