@@ -1,45 +1,48 @@
 # DevFlow
 
-DevFlow is a local-first, human-in-the-loop code-change workflow: import a clean Git
-snapshot, ask a Chat Completions-compatible provider for a change, inspect isolated
-Python checks and review, then approve and export a patch. **Your original checkout
-is mounted read-only; approval does not apply changes to it.**
+[![CI](https://github.com/CalvinL10/devflow/actions/workflows/ci.yml/badge.svg)](https://github.com/CalvinL10/devflow/actions/workflows/ci.yml)
+[![Python 3.11](https://img.shields.io/badge/Python-3.11-blue.svg)](.github/workflows/ci.yml)
+[![Docker Compose](https://img.shields.io/badge/Docker%20Compose-2.24%2B-2496ED.svg)](compose.yaml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**v0.2.0-beta.1 — source-distributed local beta.** No desktop installer or prebuilt
-registry image is provided. See [Beta setup and limitations](docs/BETA.md),
-[validation record](docs/GITHUB_RELEASE.md), and the
-[GitHub Prerelease](https://github.com/CalvinL10/devflow/releases/tag/v0.2.0-beta.1).
+DevFlow is a local-first, human-in-the-loop code-change approval workflow: import a clean Git snapshot, request a candidate patch from a Chat Completions-compatible provider (or explicit deterministic demo), run isolated Python checks and deterministic anti-tampering audits, then approve and export a patch. **Your original checkout is mounted read-only; approval advances managed revisions and never modifies the source repository directly.**
 
-**Stack:** Python 3.11 · FastAPI · LangGraph · SQLite · Next.js · React · Docker
+**Source-distributed local beta** — no desktop installer or prebuilt registry image is provided. See [Beta setup and limitations](docs/BETA.md), [beta.1 validation record](docs/GITHUB_RELEASE.md), [portfolio & design notes](docs/PORTFOLIO.md), and [GitHub Releases](https://github.com/CalvinL10/devflow/releases).
 
-## Windows NTFS import limitation
+**Stack:** Python 3.11 · FastAPI · LangGraph · SQLite (WAL) · Next.js · React · Docker · Playwright
 
-**Direct Windows drive binds with synthetic executable bits are unsupported for
-real-project imports.** The tested `F:` mount exposes all five committed `100644`
-fixture files as `0777` inside `/project`, including `fixture.py` and
-`test_fixture.py`. The patched importer correctly rejects these mismatches.
-Successful startup or an earlier workflow run does not establish compatibility.
-Do not disable mode validation, trust `core.fileMode=false`, or chmod the user's
-source to force acceptance. Commit modes are preserved for export, not used to
-conceal dirty worktree modes.
+## Workflow Architecture
 
-Use a fresh, mode-preserving Linux checkout, or WSL-native Linux storage such as
-`/home/<user>/projects` (not `/mnt/c` or `/mnt/f`). Launch Compose from that Linux
-environment only when Docker is already available there, and verify actual
-`/project` modes against the commit before import. The WSL-native route has been validated with Ubuntu and Docker Desktop integration:
-Git modes survived the read-only bind and the imported source remained unchanged.
-Enable integration for your chosen distro in Docker Desktop before starting.
-Linux filesystem semantics do not require the C: drive: the WSL virtual disk and Docker
-storage may live on D: or F:. A Linux path inside that disk is different from an NTFS
-bind at `/mnt/f`. Startup scripts do not relocate disks or change Docker settings.
+```mermaid
+flowchart LR
+    SRC["Clean Git HEAD<br/>(Read-Only Bind)"] --> IMP["1. Import Preview<br/>& Consent"]
+    IMP --> PLAN["2. Plan & Patch<br/>(Provider or Demo)"]
+    PLAN --> RUN["3. Constrained Docker<br/>Ruff + Pytest Ledger"]
+    RUN --> GATE["4. 3-Layer Test-Integrity<br/>Gate & Review"]
+    GATE --> HITL["5. HITL Approval<br/>(Lease + Idempotency)"]
+    HITL --> PUB["Atomic Revision Swap<br/>& Manual Patch Export"]
+```
 
-Native Windows importer execution can check ordinary `100644` files, but rejects
-committed `100755` files because executable-bit verification is unavailable.
-The explicit no-import demo remains separate from real-project import support.
-The existing Ubuntu CI smoke checks the Linux fixture's mounted modes before
-import; it does not establish Windows NTFS support.
+## Key Engineering Highlights
+
+- **Deterministic 3-Layer Test-Integrity Gate** (`backend/src/devflow/test_integrity.py`, `candidate_runner.py`, `database.py` — added on `main` post-`v0.2.0-beta.1` and verified in hosted CI):
+  1. **Immutable Referee Surface**: Rejects tampering with pytest/ruff configs (`pytest.ini`, `ruff.toml`, `pyproject.toml`), inline `# noqa` / `# ruff: disable`, `conftest.py` hooks, `os._exit` / `pytest.exit`, or AST-detected structural/assertion weakening.
+  2. **Configurable Protected Test Surface Policy**: `audit_and_warn` (default) flags test, fixture, and helper edits for mandatory human review; `strict_locked` (`DEVFLOW_TEST_INTEGRITY_POLICY=strict_locked`) freezes existing tests and fixtures.
+  3. **Nonce-Verified Runner Execution Ledger & DB Re-Audit**: `candidate_runner.py` validates a post-`pytest.main()` ledger (`O_NOFOLLOW`, `<= 64 KB`, constant-time nonce match, `collected == accounted`, `passed > 0`, cross-checked against baseline skips), and `database.require_approval_evidence` re-audits before approval/publication.
+  - *Residual boundaries*: Overfitting to visible tests (requires hidden tests or human diff review), semantic intent of allowed test edits under `audit_and_warn`, and in-process Python address-space sharing during pytest execution.
+- **Crash-Resilient State Machine & Atomic Publication**: Single coordinator process with LangGraph SQLite checkpointing, SQLite WAL + `BEGIN IMMEDIATE`, `decision_id` idempotency, renewable leases (`owner_id`), and two-phase sibling staging + `os.replace` directory swap.
+- **Durable SSE Streaming Replay**: Monotonic per-run `seq` numbers, `Last-Event-ID` resumption, bounded history, explicit `410`/`stream.reset` handling on expired cursors, and authoritative REST snapshot reconciliation.
+- **Constrained Docker Execution**: Read-only rootfs and candidate inputs, `--network=none`, non-root user, dropped capabilities, CPU/memory/PID/time/output limits, offline wheel installation separated from networked download, and Docker-socket access confined to the local dispatcher container.
+
+## Workbench Preview
+
+![Approved real-provider task with checks, review and manual export](docs/images/beta-approved-run.png)
+
+*Recorded during `v0.2.0-beta.1` real-provider acceptance (zero credentials in screenshots or repository; see [docs/GITHUB_RELEASE.md](docs/GITHUB_RELEASE.md)).*
 
 ## Start real mode
+
+> **Platform note:** Direct Windows NTFS drive binds expose synthetic `0777` executable bits and are **unsupported for real-project imports**. Use a Linux checkout or WSL-native storage (e.g., `/home/<user>/projects`). See [Windows NTFS import limitation](#windows-ntfs-import-limitation) below.
 
 Install Git and Docker with Linux containers and Docker Compose **2.24.4 or newer**.
 Use a local Docker daemon, not a remote context. Port 127.0.0.1:3000 must be free, or select another local port.
@@ -55,7 +58,7 @@ index: clean filters can execute even with hooks and fsmonitor disabled. The saf
 isolated import preview decides cleanliness and must accept the source before import.
 
 **Windows PowerShell startup syntax** (Docker Desktop in Linux-container mode;
-the NTFS import limitation above still applies):
+the NTFS import limitation below still applies):
 
 ```powershell
 .\scripts\devflow.ps1 start -Repository 'C:\projects\my-python-project'
@@ -89,6 +92,33 @@ Open **http://127.0.0.1:3000**, not a LAN address or an alternate hostname.
 Credentials are stored separately from the database/workspaces, not in a browser
 storage setting or the source repository. Do not put API keys in `.env`, terminal
 arguments, screenshots or issue reports. Provider usage may incur charges.
+
+## Windows NTFS import limitation
+
+**Direct Windows drive binds with synthetic executable bits are unsupported for
+real-project imports.** The tested `F:` mount exposes all five committed `100644`
+fixture files as `0777` inside `/project`, including `fixture.py` and
+`test_fixture.py`. The patched importer correctly rejects these mismatches.
+Successful startup or an earlier workflow run does not establish compatibility.
+Do not disable mode validation, trust `core.fileMode=false`, or chmod the user's
+source to force acceptance. Commit modes are preserved for export, not used to
+conceal dirty worktree modes.
+
+Use a fresh, mode-preserving Linux checkout, or WSL-native Linux storage such as
+`/home/<user>/projects` (not `/mnt/c` or `/mnt/f`). Launch Compose from that Linux
+environment only when Docker is already available there, and verify actual
+`/project` modes against the commit before import. The WSL-native route has been validated with Ubuntu and Docker Desktop integration:
+Git modes survived the read-only bind and the imported source remained unchanged.
+Enable integration for your chosen distro in Docker Desktop before starting.
+Linux filesystem semantics do not require the C: drive: the WSL virtual disk and Docker
+storage may live on D: or F:. A Linux path inside that disk is different from an NTFS
+bind at `/mnt/f`. Startup scripts do not relocate disks or change Docker settings.
+
+Native Windows importer execution can check ordinary `100644` files, but rejects
+committed `100755` files because executable-bit verification is unavailable.
+The explicit no-import demo remains separate from real-project import support.
+The existing Ubuntu CI smoke checks the Linux fixture's mounted modes before
+import; it does not establish Windows NTFS support.
 
 ## Explicit deterministic demo
 
@@ -191,7 +221,7 @@ npm run test:e2e
 
 Passing mock/unit tests does not establish live provider compatibility, end-to-end
 Docker behavior, Windows/Linux startup, or backup recovery. The recorded beta revision
-and results are documented in the [validation and release record](docs/GITHUB_RELEASE.md).
+and live-provider acceptance results are documented in the [validation and release record](docs/GITHUB_RELEASE.md); subsequent `main` commits (including the 3-layer test-integrity gate) are validated by hosted GitHub Actions CI.
 
 ## License
 
