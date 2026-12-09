@@ -221,7 +221,7 @@ npm run test:e2e
 
 Passing mock/unit tests does not establish live provider compatibility, end-to-end
 Docker behavior, Windows/Linux startup, or backup recovery. The recorded beta revision
-and live-provider acceptance results are documented in the [validation and release record](docs/GITHUB_RELEASE.md); subsequent `main` commits (including the 3-layer test-integrity gate) are validated by hosted GitHub Actions CI.
+and live-provider acceptance results are documented in the [validation and release record](docs/GITHUB_RELEASE.md); subsequent `main` commits (including the 3-layer test-integrity gate) are validated by hosted GitHub Actions CI. Current suite inventory on `main`: **737** collected backend `pytest` cases, **26** client `node --test` unit tests, and **28** listed Playwright E2E tests across 6 spec files.
 
 ## License
 
